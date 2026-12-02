@@ -164,6 +164,39 @@ def test_auto_detect_cpus_psutil(
     assert config.getoption("numprocesses") == 84
 
 
+def test_auto_detect_cpus_psutil_respects_affinity(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xdist.plugin import pytest_cmdline_main as check_options
+
+    psutil = pytest.importorskip("psutil")
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
+    monkeypatch.delitem(getattr(sys, "_xoptions", {}), "cpu_count", raising=False)
+    monkeypatch.delenv("PYTHON_CPU_COUNT", raising=False)
+    monkeypatch.delattr(os, "process_cpu_count", raising=False)
+    monkeypatch.setattr(psutil, "cpu_count", lambda logical=True: 36)
+
+    class LimitedProcess:
+        def cpu_affinity(self) -> list[int]:
+            return list(range(9))
+
+    monkeypatch.setattr(psutil, "Process", LimitedProcess)
+    for mode in ("auto", "logical"):
+        config = pytester.parseconfigure(f"-n{mode}")
+        check_options(config)
+        assert config.getoption("numprocesses") == 9
+
+    # Explicit counts and environment overrides still have precedence.
+    config = pytester.parseconfigure("-n12")
+    check_options(config)
+    assert config.getoption("numprocesses") == 12
+
+    monkeypatch.setenv("PYTEST_XDIST_AUTO_NUM_WORKERS", "7")
+    config = pytester.parseconfigure("-nauto")
+    check_options(config)
+    assert config.getoption("numprocesses") == 7
+
+
 def test_auto_detect_cpus_os(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, monkeypatch_3_cpus: None
 ) -> None:
